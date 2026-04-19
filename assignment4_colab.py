@@ -112,12 +112,41 @@ def load_base_model_and_tokenizer(model_name: str):
 def extract_lima_instructions(
     dataset_name: str, train_n: int, eval_n: int, seed: int
 ) -> Tuple[List[str], List[str]]:
-    ds = load_dataset(dataset_name, split="train")
+    try:
+        ds = load_dataset(dataset_name, split="train")
+    except RuntimeError as exc:
+        if "Dataset scripts are no longer supported" not in str(exc):
+            raise
+        # datasets>=4 may reject script-based loading (e.g. GAIR/lima).
+        # Fallback: load parquet files directly from the dataset repo.
+        api = HfApi()
+        repo_files = api.list_repo_files(repo_id=dataset_name, repo_type="dataset")
+        train_parquet = [
+            f
+            for f in repo_files
+            if f.endswith(".parquet") and ("train" in f or "/train-" in f)
+        ]
+        if not train_parquet:
+            raise RuntimeError(
+                f"Could not find parquet train files for dataset: {dataset_name}"
+            ) from exc
+        parquet_urls = [
+            f"https://huggingface.co/datasets/{dataset_name}/resolve/main/{f}"
+            for f in train_parquet
+        ]
+        ds = load_dataset("parquet", data_files=parquet_urls, split="train")
     instructions = []
     for row in ds:
         convo = row.get("conversations", [])
-        if convo and isinstance(convo[0], str):
-            instructions.append(convo[0].strip())
+        if not convo:
+            continue
+        first_turn = convo[0]
+        if isinstance(first_turn, str):
+            instructions.append(first_turn.strip())
+        elif isinstance(first_turn, dict):
+            text = first_turn.get("value") or first_turn.get("content") or ""
+            if isinstance(text, str) and text.strip():
+                instructions.append(text.strip())
 
     # Preserve order while deduplicating.
     unique_instructions = list(dict.fromkeys(instructions))
