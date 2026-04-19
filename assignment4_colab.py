@@ -23,9 +23,6 @@ from peft import LoraConfig
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 from trl import DPOConfig, DPOTrainer
 
-import llm_blender
-
-
 @dataclass
 class Config:
     base_model: str = "Qwen/Qwen2.5-7B-Instruct"
@@ -68,6 +65,26 @@ def get_compute_dtype() -> torch.dtype:
     if torch.cuda.is_available() and torch.cuda.is_bf16_supported():
         return torch.bfloat16
     return torch.float16
+
+
+def get_llm_blender_module():
+    """
+    llm-blender expects transformers.utils.hub.TRANSFORMERS_CACHE on older versions.
+    Newer transformers removed this symbol, so patch it before importing llm_blender.
+    """
+    import transformers.utils.hub as hub
+
+    if not hasattr(hub, "TRANSFORMERS_CACHE"):
+        fallback_cache = getattr(hub, "HF_HUB_CACHE", None)
+        if fallback_cache is None:
+            fallback_cache = os.path.join(
+                os.path.expanduser("~"), ".cache", "huggingface", "hub"
+            )
+        hub.TRANSFORMERS_CACHE = fallback_cache
+
+    import llm_blender
+
+    return llm_blender
 
 
 def load_base_model_and_tokenizer(model_name: str):
@@ -172,6 +189,7 @@ def generate_candidates_for_instructions(
 
 
 def rank_with_pairrm(candidate_rows: List[Dict], pairrm_model: str) -> Dataset:
+    llm_blender = get_llm_blender_module()
     blender = llm_blender.Blender()
     blender.loadranker(pairrm_model)
 
